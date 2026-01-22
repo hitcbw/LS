@@ -1,5 +1,5 @@
 // pages/Workspace.tsx
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Layout, Menu, Button, Space, Tooltip, Modal, Progress, message, Divider, Alert } from 'antd';
 import {
   AppstoreOutlined,
@@ -9,7 +9,8 @@ import {
   ArrowLeftOutlined,
   SaveOutlined,
   UndoOutlined,
-  RedoOutlined
+  RedoOutlined,
+  SettingOutlined
 } from '@ant-design/icons';
 import { useNavigate, useParams } from 'react-router-dom';
 import useProjectStore from '../stores/projectStore';
@@ -18,7 +19,11 @@ import AnnotationCanvas from '../components/AnnotationCanvas';
 import TrainingConfig from '../components/TrainingConfig';
 import TrainingMonitor from '../components/TrainingMonitor';
 import EvaluationReport from '../components/EvaluationReport';
+import LabelConfigManager from '../components/LabelConfigManager';
+import LabelConfigPage from './LabelConfigPage';
 import { handleKeyboardEvent } from '../utils/keyboardUtils';
+import { projectApi } from '../services/api';
+import { LabelConfig } from '../types';
 
 const { Header, Sider, Content } = Layout;
 
@@ -29,6 +34,9 @@ const Workspace: React.FC = () => {
   const [uploadModalVisible, setUploadModalVisible] = useState(false);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [labelConfigs, setLabelConfigs] = useState<LabelConfig[]>([]);
+  const [currentToolLabelOptions, setCurrentToolLabelOptions] = useState<string[]>([]);
+  const annotationCanvasRef = useRef<any>(null);
   const [toolState, setToolState] = useState<ToolState>({
     currentTool: 'select',
     currentLabel: '人',
@@ -37,18 +45,25 @@ const Workspace: React.FC = () => {
     canvasScale: 1,
     canvasPosition: { x: 0, y: 0 }
   });
-  const [annotations, setAnnotations] = useState<any[]>([]);
 
   const currentProject = useProjectStore(state => state.currentProject);
   const images = useProjectStore(state => state.images);
   const trainingJobs = useProjectStore(state => state.trainingJobs);
   const loading = useProjectStore(state => state.loading);
   const error = useProjectStore(state => state.error);
+  const storeAnnotations = useProjectStore(state => state.annotations) || [];
   const setCurrentProject = useProjectStore(state => state.setCurrentProject);
   const loadImages = useProjectStore(state => state.loadImages);
   const uploadImages = useProjectStore(state => state.uploadImages);
   const addAnnotation = useProjectStore(state => state.addAnnotation);
   const loadAnnotations = useProjectStore(state => state.loadAnnotations);
+
+  // 过滤出当前图片的标注
+  const currentImageId = images[selectedImageIndex]?.id;
+  const annotations = storeAnnotations.filter((ann: any) => ann.image_id === currentImageId) || [];
+  
+  // 调试：监看annotations变化
+  console.log(`[CANVAS] 当前图片注释过滤 - Image ID: ${currentImageId}, 总注释数: ${storeAnnotations.length}, 当前图片注释数: ${annotations.length}`);
 
   // 加载项目和图片
   useEffect(() => {
@@ -73,14 +88,48 @@ const Workspace: React.FC = () => {
 
       fetchProject();
       loadImages(projId);
+      
+      // 加载标签配置
+      loadLabelConfigs(projId);
     }
   }, [projectId, setCurrentProject, loadImages]);
+
+  // 加载标签配置
+  const loadLabelConfigs = async (projId: number) => {
+    try {
+      const response = await projectApi.getLabelConfigs(projId);
+      const configs: LabelConfig[] = response.data || [];
+      setLabelConfigs(configs);
+      
+      // 设置当前工具对应的标签选项
+      updateCurrentToolLabels(toolState.currentTool, configs);
+    } catch (error) {
+      console.error('Failed to load label configs:', error);
+    }
+  };
+
+  // 更新当前工具对应的标签选项
+  const updateCurrentToolLabels = (tool: string, configs: LabelConfig[]) => {
+    let currentToolType = 'bbox';
+    if (tool === 'polygon') currentToolType = 'polygon';
+    if (tool === 'brush') currentToolType = 'brush';
+    if (tool === 'select') currentToolType = 'bbox'; // 默认显示bbox标签
+    
+    const config = configs.find(c => c.annotation_type === currentToolType);
+    if (config && config.labels && config.labels.length > 0) {
+      setCurrentToolLabelOptions(config.labels);
+      // 如果当前标签不在新的选项中，更新为第一个
+      if (!config.labels.includes(toolState.currentLabel)) {
+        setToolState({ ...toolState, currentLabel: config.labels[0] });
+      }
+    }
+  };
 
   // 加载当前图片的标注
   useEffect(() => {
     if (images[selectedImageIndex]) {
-      // 重置本地状态以避免与即将加载的标注冲突
-      setAnnotations([]);
+      console.log(`[LOAD] 加载图片标注 - Image ID: ${images[selectedImageIndex].id}, Index: ${selectedImageIndex}`);
+      // 加载标注
       loadAnnotations(images[selectedImageIndex].id);
     }
   }, [selectedImageIndex, images, loadAnnotations]);
@@ -128,6 +177,7 @@ const Workspace: React.FC = () => {
     { key: 'annotate', label: '数据标注', icon: <AppstoreOutlined /> },
     { key: 'train', label: '模型训练', icon: <PlayCircleOutlined /> },
     { key: 'evaluate', label: '效果评估', icon: <BarChartOutlined /> },
+    { key: 'config', label: '标签配置', icon: <SettingOutlined /> },
   ];
 
   const handleMenuClick = (e: { key: string }) => {
@@ -150,78 +200,130 @@ const Workspace: React.FC = () => {
 
   const nextImage = () => {
     if (selectedImageIndex < images.length - 1) {
-      // 先保存当前图片的标注
-      handleSave();
-      setSelectedImageIndex(selectedImageIndex + 1);
+      // 检查是否有未保存的标注
+      if (annotations.length > 0 && hasUnsavedChanges) {
+        // 有标注且有未保存的更改 - 弹窗提示
+        Modal.confirm({
+          title: '保存标注?',
+          content: '当前图片存在标注，是否保存后切换到下一张图片?',
+          okText: '保存',
+          cancelText: '不保存',
+          onOk: () => {
+            handleSave();
+            setSelectedImageIndex(selectedImageIndex + 1);
+          },
+          onCancel: () => {
+            // 不保存直接切换
+            setHasUnsavedChanges(false);
+            setSelectedImageIndex(selectedImageIndex + 1);
+          }
+        });
+      } else {
+        // 无标注或已保存 - 直接切换
+        setSelectedImageIndex(selectedImageIndex + 1);
+      }
     }
   };
 
   const prevImage = () => {
     if (selectedImageIndex > 0) {
-      // 先保存当前图片的标注
-      handleSave();
-      setSelectedImageIndex(selectedImageIndex - 1);
+      // 检查是否有未保存的标注
+      if (annotations.length > 0 && hasUnsavedChanges) {
+        // 有标注且有未保存的更改 - 弹窗提示
+        Modal.confirm({
+          title: '保存标注?',
+          content: '当前图片存在标注，是否保存后切换到上一张图片?',
+          okText: '保存',
+          cancelText: '不保存',
+          onOk: () => {
+            handleSave();
+            setSelectedImageIndex(selectedImageIndex - 1);
+          },
+          onCancel: () => {
+            // 不保存直接切换
+            setHasUnsavedChanges(false);
+            setSelectedImageIndex(selectedImageIndex - 1);
+          }
+        });
+      } else {
+        // 无标注或已保存 - 直接切换
+        setSelectedImageIndex(selectedImageIndex - 1);
+      }
     }
   };
 
-  const handleAnnotationAdd = (annotation: any) => {
-    // 只更新本地状态，不立即保存到后端
-    setAnnotations([...annotations, annotation]);
-    setHasUnsavedChanges(true);
+  const handleAnnotationAdd = async (annotation: any) => {
+    // 直接保存标注到后端
+    if (images[selectedImageIndex]) {
+      try {
+        let annotationData: any = {};
+        const annotationType = annotation.type;
+        
+        console.log(`[SAVE] 保存标注 - Type: ${annotationType}, Label: ${annotation.label}, Image: ${images[selectedImageIndex].id}`);
+        
+        if (annotationType === 'bbox') {
+          annotationData = {
+            x: annotation.x,
+            y: annotation.y,
+            width: annotation.width,
+            height: annotation.height
+          };
+        } else if (annotationType === 'polygon') {
+          annotationData = {
+            points: annotation.points
+          };
+        } else if (annotationType === 'brush') {
+          annotationData = {
+            points: annotation.points,
+            brushSize: annotation.brushSize || 5
+          };
+        } else if (annotationType === 'keypoint') {
+          annotationData = {
+            points: annotation.points,
+            keypointLabels: annotation.keypointLabels
+          };
+        }
+
+        const result = await addAnnotation({
+          image_id: images[selectedImageIndex].id,
+          project_id: parseInt(projectId || '0'),
+          label: annotation.label || annotationType,
+          annotation_type: annotationType,
+          data: JSON.stringify(annotationData)
+        });
+        
+        console.log(`[SAVE] ✓ 标注已保存`);
+        setHasUnsavedChanges(true);
+      } catch (error) {
+        console.error('Failed to add annotation:', error);
+        message.error('保存标注失败');
+      }
+    }
   };
 
   const handleSave = async () => {
-    // 保存所有当前图片的标注到后端
-    if (images[selectedImageIndex]) {
-      for (const annotation of annotations) {
-        // 检查是否已经保存过此标注
-        const existingAnnotation = useProjectStore.getState().annotations.find(
-          (ann: any) => ann.image_id === images[selectedImageIndex].id && ann.id === annotation.id
-        );
-
-        if (!existingAnnotation) {
-          // 根据标注类型构建数据对象
-          let annotationData: any = {};
-          if (annotation.type === 'bbox') {
-            annotationData = {
-              x: annotation.x,
-              y: annotation.y,
-              width: annotation.width,
-              height: annotation.height
-            };
-          } else if (annotation.type === 'polygon') {
-            annotationData = {
-              points: annotation.points
-            };
-          } else if (annotation.type === 'brush') {
-            annotationData = {
-              points: annotation.points,
-              brushSize: annotation.brushSize
-            };
-          }
-
-          // 保存到后端
-          await addAnnotation({
-            image_id: images[selectedImageIndex].id,
-            project_id: parseInt(projectId || '0'),
-            label: annotation.label,
-            annotation_type: annotation.type,
-            data: JSON.stringify(annotationData)
-          });
-        }
+    console.log('[WORKSPACE] 触发保存 - 调用AnnotationCanvas');
+    if (annotationCanvasRef.current?.saveAnnotations) {
+      try {
+        annotationCanvasRef.current.saveAnnotations();
+        message.success('标注已保存');
+        console.log('[WORKSPACE] ✓ 保存成功');
+      } catch (error) {
+        console.error('[WORKSPACE] ✗ 保存失败:', error);
       }
+    } else {
+      console.warn('[WORKSPACE] ⚠ AnnotationCanvas ref不可用');
     }
-    message.success('标注已保存');
     setHasUnsavedChanges(false);
   };
 
   const handleAnnotationUpdate = (id: number, data: any) => {
-    setAnnotations(annotations.map(ann => ann.id === id ? {...ann, ...data} : ann));
+    // 标记有未保存的更改
     setHasUnsavedChanges(true);
   };
 
   const handleAnnotationDelete = (id: number) => {
-    setAnnotations(annotations.filter(ann => ann.id !== id));
+    // 标记有未保存的更改
     setHasUnsavedChanges(true);
   };
 
@@ -261,7 +363,7 @@ const Workspace: React.FC = () => {
               }}
               style={{ marginRight: '16px' }}
             />
-            <h2 style={{ margin: 0 }}>{currentProject?.name || '加载中...'}</h2>
+            <h2 style={{ margin: 0 }}>{currentProject?.name || '项目加载中'}</h2>
           </div>
           <Space>
             <Tooltip title="撤销 (Ctrl+Z)">
@@ -345,9 +447,28 @@ const Workspace: React.FC = () => {
                         <div
                           key={img.id}
                           onClick={() => {
-                            // 先保存当前图片的标注
-                            handleSave();
-                            setSelectedImageIndex(index);
+                            // 检查是否有未保存的标注
+                            if (annotations.length > 0 && hasUnsavedChanges && selectedImageIndex !== index) {
+                              // 有标注且有未保存的更改 - 弹窗提示
+                              Modal.confirm({
+                                title: '保存标注?',
+                                content: '当前图片存在标注，是否保存后切换?',
+                                okText: '保存',
+                                cancelText: '不保存',
+                                onOk: () => {
+                                  handleSave();
+                                  setSelectedImageIndex(index);
+                                },
+                                onCancel: () => {
+                                  // 不保存直接切换
+                                  setHasUnsavedChanges(false);
+                                  setSelectedImageIndex(index);
+                                }
+                              });
+                            } else {
+                              // 无标注或已保存 - 直接切换
+                              setSelectedImageIndex(index);
+                            }
                           }}
                           style={{
                             padding: '8px',
@@ -376,6 +497,7 @@ const Workspace: React.FC = () => {
                       <div>
                         <h4>{images[selectedImageIndex].filename}</h4>
                         <AnnotationCanvas
+                          ref={annotationCanvasRef}
                           imageUrl={`http://localhost:8000/${images[selectedImageIndex]?.filepath}`}
                           width={Math.min(800, window.innerWidth - 500)}
                           height={500}
@@ -399,7 +521,7 @@ const Workspace: React.FC = () => {
                     <h4>标签配置</h4>
                     <div style={{ marginBottom: '16px' }}>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '16px' }}>
-                        {['人', '车', '猫', '狗', '自行车', '交通灯'].map(label => (
+                        {(currentToolLabelOptions.length > 0 ? currentToolLabelOptions : ['人', '车', '猫', '狗', '自行车', '交通灯']).map(label => (
                           <Button
                             key={label}
                             size="small"
@@ -416,7 +538,7 @@ const Workspace: React.FC = () => {
                     <h4>标注结果</h4>
                     <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
                       {annotations.length > 0 ? (
-                        annotations.map((ann, idx) => (
+                        annotations.map((ann: any, idx) => (
                           <div key={idx} style={{
                             padding: '8px',
                             borderBottom: '1px solid #eee',
@@ -425,9 +547,8 @@ const Workspace: React.FC = () => {
                             marginBottom: '4px'
                           }}>
                             <div><strong>标签:</strong> {ann.label}</div>
-                            <div><strong>类型:</strong> {ann.type}</div>
-                            <div><strong>坐标:</strong> ({Math.round(ann.x)}, {Math.round(ann.y)})</div>
-                            <div><strong>尺寸:</strong> {Math.round(ann.width)}×{Math.round(ann.height)}</div>
+                            <div><strong>类型:</strong> {ann.annotation_type}</div>
+                            <div><strong>数据:</strong> {typeof ann.data === 'string' ? ann.data.substring(0, 50) : JSON.stringify(ann.data).substring(0, 50)}</div>
                           </div>
                         ))
                       ) : (
@@ -474,6 +595,10 @@ const Workspace: React.FC = () => {
                   />
                 )}
               </div>
+            )}
+
+            {activeTab === 'config' && currentProject && (
+              <LabelConfigPage projectId={currentProject.id} projectName={currentProject.name} />
             )}
           </Content>
         </Layout>

@@ -27,6 +27,15 @@ export const projectApi = {
   createAnnotation: (data: any) => api.post('/api/v1/annotations/', data),
   getAnnotationsByImage: (imageId: number) => api.get(`/api/v1/images/${imageId}/annotations/`),
 
+  // Label Configs
+  getLabelConfigs: (projectId: number) => api.get(`/api/v1/projects/${projectId}/label-configs/`),
+  getLabelConfigByType: (projectId: number, annotationType: string) =>
+    api.get(`/api/v1/projects/${projectId}/label-configs/${annotationType}`),
+  createLabelConfig: (projectId: number, data: any) =>
+    api.post(`/api/v1/projects/${projectId}/label-configs/`, data),
+  updateLabelConfig: (projectId: number, annotationType: string, data: any) =>
+    api.put(`/api/v1/projects/${projectId}/label-configs/${annotationType}`, data),
+
   // Training
   startTraining: (data: any) => api.post('/api/v1/trainings/', data),
   getTrainings: () => api.get('/api/v1/trainings/'),

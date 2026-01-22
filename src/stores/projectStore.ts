@@ -135,12 +135,17 @@ const useProjectStore = create<ProjectState>((set, get) => ({
   addAnnotation: async (annotationData) => {
     try {
       set({ loading: true });
+      console.log(`[STORE] 保存标注到服务器 - Image: ${annotationData.image_id}, Type: ${annotationData.annotation_type}`);
       const response = await import('../services/api').then(mod => mod.projectApi.createAnnotation(annotationData));
-      set((state) => ({
-        annotations: [...state.annotations, response.data],
-        loading: false
-      }));
+      console.log(`[STORE] ✓ 标注已创建 - ID: ${response.data.id}`);
+      
+      // 保存后立即重新加载当前图片的所有注释，确保UI显示最新数据
+      const reloadResponse = await import('../services/api').then(mod => mod.projectApi.getAnnotationsByImage(annotationData.image_id));
+      console.log(`[STORE] ✓ 重新加载后共 ${reloadResponse.data.length} 个标注`);
+      
+      set({ annotations: reloadResponse.data, loading: false });
     } catch (error: any) {
+      console.error(`[STORE] ✗ 保存标注失败:`, error);
       set({ error: error.message || 'Failed to add annotation', loading: false });
     }
   },
@@ -148,9 +153,12 @@ const useProjectStore = create<ProjectState>((set, get) => ({
   loadAnnotations: async (imageId) => {
     try {
       set({ loading: true });
+      console.log(`[STORE] 加载标注 - Image: ${imageId}`);
       const response = await import('../services/api').then(mod => mod.projectApi.getAnnotationsByImage(imageId));
+      console.log(`[STORE] ✓ 加载了 ${response.data.length} 个标注`);
       set({ annotations: response.data, loading: false });
     } catch (error: any) {
+      console.error(`[STORE] ✗ 加载标注失败:`, error);
       set({ error: error.message || 'Failed to load annotations', loading: false });
     }
   },

@@ -29,9 +29,19 @@ export interface Annotation {
   image_id: number;
   project_id: number;
   label: string;
-  annotation_type: 'bbox' | 'polygon' | 'mask';
+  annotation_type: 'bbox' | 'polygon' | 'mask' | 'keypoint' | 'brush';
   data: string; // JSON string containing coordinates/points
   confidence?: number;
+  created_at: string;
+  updated_at?: string;
+}
+
+// types/label-config.ts
+export interface LabelConfig {
+  id: number;
+  project_id: number;
+  annotation_type: 'bbox' | 'polygon' | 'mask' | 'keypoint' | 'brush';
+  labels: string[]; // 标签列表
   created_at: string;
   updated_at?: string;
 }
@@ -56,7 +66,7 @@ export interface TrainingJob {
 
 // types/ui.ts
 export interface ToolState {
-  currentTool: 'select' | 'bbox' | 'polygon' | 'brush' | 'eraser';
+  currentTool: 'select' | 'bbox' | 'polygon' | 'brush' | 'keypoint' | 'view';
   currentLabel: string;
   brushSize: number;
   isDrawing: boolean;

@@ -59,7 +59,7 @@ export const handleKeyboardEvent = (
       break;
     case 'eraser_tool':
       e.preventDefault();
-      setToolState({ ...toolState, currentTool: 'eraser' });
+      setToolState({ ...toolState, currentTool: 'select' as any });
       break;
     case 'select_tool':
       e.preventDefault();
