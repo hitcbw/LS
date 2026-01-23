@@ -19,6 +19,20 @@ You will also see any lint errors in the console.
 Launches the test runner in the interactive watch mode.\
 See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
 
+### `npm run auto:check`
+
+Starts the frontend (and an optional backend) then opens Chrome via Playwright to validate the UI and capture a screenshot.
+
+Environment variables:
+- `FRONTEND_CMD`: command to start the frontend (default: `npm start`).
+- `FRONTEND_URL`: frontend URL to validate (default: `http://localhost:3000`).
+- `BACKEND_CMD`: optional command to start a backend service.
+- `BACKEND_URL`: optional backend URL to wait on before continuing.
+- `SCREENSHOT_PATH`: output path for the screenshot (default: `artifacts/homepage.png`).
+- `CHECK_TEXT`: text to assert on the page (default: `视觉模型标注平台`).
+
+> Note: install Playwright before running: `npm install -D playwright`.
+
 ### `npm run build`
 
 Builds the app for production to the `build` folder.\
